@@ -82,7 +82,7 @@ Because Primary 1 is fixed to December 21 every year, February 29 — when it ex
 ## Usage
 
 ```text
-python solar.py                 Live clock + Solar date (Ctrl+C to exit)
+python solar.py                 Live clock + Solar date; updates in place (Ctrl+C to exit)
 python solar.py --once          Print current date and time once, then exit
 python solar.py --clock         Same live clock as the default command
 python solar.py --grid Nonary   28-day ASCII grid for that month (current Solar year)

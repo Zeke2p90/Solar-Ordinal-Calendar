@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time as dt_time, timedelta
 from typing import Optional, Sequence
 
-__version__ = "1.1.1"
+__version__ = "1.1.2"
 
 MONTHS: tuple[str, ...] = (
     "Primary",
@@ -547,25 +547,76 @@ def render_clock_frame(now: Optional[datetime] = None) -> str:
     return render_today(moment.date(), now=moment)
 
 
+def live_clock_lines(now: Optional[datetime] = None) -> list[str]:
+    """Lines shown by the live clock, including the exit hint."""
+    return render_clock_frame(now).splitlines() + [
+        "",
+        "Live clock. Ctrl+C to exit.",
+    ]
+
+
+def _write_live_lines(lines: Sequence[str], *, previous_count: int = 0) -> int:
+    """Print or in-place rewrite *lines*; return the displayed line count.
+
+    On later ticks the cursor moves up to the first line of the previous frame
+    and each line is overwritten with clear-to-end, so only changed cells
+    visibly update instead of clearing the whole screen.
+    """
+    out = sys.stdout
+    if previous_count > 0:
+        out.write(f"\033[{previous_count}A")
+
+    for line in lines:
+        out.write("\r\033[2K")
+        out.write(line)
+        out.write("\n")
+
+    leftover = previous_count - len(lines)
+    for _ in range(max(0, leftover)):
+        out.write("\r\033[2K\n")
+    if leftover > 0:
+        out.write(f"\033[{leftover}A")
+
+    out.flush()
+    return len(lines)
+
+
+def _sleep_until_next_second() -> None:
+    now = time.time()
+    delay = 1.0 - (now % 1.0)
+    if delay < 0.05:
+        delay += 1.0
+    time.sleep(delay)
+
+
 def run_live_clock(*, once: bool = False) -> int:
     if once or not _should_run_live_clock():
         print(render_clock_frame())
         return 0
 
     _enable_windows_ansi()
+    previous_count = 0
+    cursor_hidden = False
     try:
+        sys.stdout.write("\033[?25l")  # hide cursor while ticking
+        sys.stdout.flush()
+        cursor_hidden = True
         while True:
-            sys.stdout.write("\033[2J\033[H")
-            print(render_clock_frame())
-            print()
-            print("Live clock. Ctrl+C to exit.")
-            sys.stdout.flush()
-            time.sleep(1)
+            lines = live_clock_lines()
+            previous_count = _write_live_lines(lines, previous_count=previous_count)
+            _sleep_until_next_second()
     except KeyboardInterrupt:
-        print()
+        sys.stdout.write("\n")
         return 0
     except BrokenPipeError:
         return 0
+    finally:
+        if cursor_hidden:
+            try:
+                sys.stdout.write("\033[?25h")
+                sys.stdout.flush()
+            except Exception:
+                pass
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

@@ -287,6 +287,50 @@ class CliTests(unittest.TestCase):
         finally:
             sys.stdout = original
 
+    def test_live_clock_lines_include_hint(self) -> None:
+        now = datetime(2026, 8, 11, 15, 30, 45)
+        lines = solar.live_clock_lines(now)
+        self.assertTrue(any(line.startswith("Clock:") for line in lines))
+        self.assertEqual(lines[-1], "Live clock. Ctrl+C to exit.")
+
+    def test_write_live_lines_rewrites_in_place(self) -> None:
+        buffer = io.StringIO()
+        original = sys.stdout
+        try:
+            sys.stdout = buffer
+            first = ["a", "b"]
+            count = solar._write_live_lines(first, previous_count=0)
+            self.assertEqual(count, 2)
+            self.assertEqual(buffer.getvalue(), "\r\033[2Ka\n\r\033[2Kb\n")
+
+            buffer.seek(0)
+            buffer.truncate(0)
+            second = ["aa", "bb", "cc"]
+            count = solar._write_live_lines(second, previous_count=2)
+            text = buffer.getvalue()
+            self.assertEqual(count, 3)
+            self.assertTrue(text.startswith("\033[2A"))
+            self.assertIn("\r\033[2Kaa\n", text)
+            self.assertIn("\r\033[2Kbb\n", text)
+            self.assertIn("\r\033[2Kcc\n", text)
+        finally:
+            sys.stdout = original
+
+    def test_write_live_lines_clears_leftover_rows(self) -> None:
+        buffer = io.StringIO()
+        original = sys.stdout
+        try:
+            sys.stdout = buffer
+            count = solar._write_live_lines(["only"], previous_count=3)
+            text = buffer.getvalue()
+            self.assertEqual(count, 1)
+            self.assertTrue(text.startswith("\033[3A"))
+            self.assertIn("\r\033[2Konly\n", text)
+            self.assertEqual(text.count("\r\033[2K\n"), 2)
+            self.assertTrue(text.endswith("\033[2A"))
+        finally:
+            sys.stdout = original
+
 
 if __name__ == "__main__":
     unittest.main()
