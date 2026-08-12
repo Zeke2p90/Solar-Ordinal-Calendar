@@ -17,11 +17,13 @@ class LeapRuleTests(unittest.TestCase):
         for year in (2025, 2026, 2027, 2029, 1, 99):
             self.assertFalse(solar.is_leap_year(year), year)
             self.assertEqual(solar.year_length(year), 365, year)
+            self.assertEqual(solar.trece_length(year), 29, year)
 
     def test_ordinary_leap_years(self) -> None:
         for year in (2024, 2028, 4, 8, 132, 1900, 2000):
             self.assertTrue(solar.is_leap_year(year), year)
             self.assertEqual(solar.year_length(year), 366, year)
+            self.assertEqual(solar.trece_length(year), 30, year)
 
     def test_128th_years_are_skipped(self) -> None:
         for year in (128, 256, 512, 1024, 2048):
@@ -30,92 +32,124 @@ class LeapRuleTests(unittest.TestCase):
 
 
 class AnchorAndConversionTests(unittest.TestCase):
-    def test_primary_1_is_december_21(self) -> None:
+    def test_primary_1_is_december_21_sunday(self) -> None:
         self.assertEqual(solar.solar_year_start(2026), date(2025, 12, 21))
-        converted = solar.gregorian_to_solar(date(2025, 12, 21))
+        converted = solar.convert_gregorian_to_solar(date(2025, 12, 21))
         self.assertEqual(converted.year, 2026)
         self.assertEqual(converted.month, "Primary")
         self.assertEqual(converted.day, 1)
-        self.assertEqual(converted.weekday, "Monday")
+        self.assertEqual(converted.weekday, "Sunday")
         self.assertEqual(converted.day_of_year, 1)
+        self.assertEqual(date(2025, 12, 21).strftime("%A"), "Sunday")
 
-    def test_december_22_is_primary_2_tuesday(self) -> None:
-        converted = solar.gregorian_to_solar(date(2025, 12, 22))
-        self.assertEqual(converted.formatted(weekday=True), "Tuesday, Primary 2, 2026")
+    def test_december_22_is_primary_2_monday(self) -> None:
+        converted = solar.convert_gregorian_to_solar(date(2025, 12, 22))
+        self.assertEqual(
+            converted.formatted(weekday=True),
+            "Monday, Primary 2, 2026",
+        )
 
-    def test_august_11_2026_is_day_234_nonary_10(self) -> None:
-        converted = solar.gregorian_to_solar(date(2026, 8, 11))
+    def test_august_11_2026_is_tuesday_nonary_10(self) -> None:
+        converted = solar.convert_gregorian_to_solar(date(2026, 8, 11))
         self.assertEqual(converted.year, 2026)
         self.assertEqual(converted.month, "Nonary")
         self.assertEqual(converted.day, 10)
         self.assertEqual(converted.day_of_year, 234)
-        self.assertEqual(converted.weekday, "Wednesday")
+        self.assertEqual(converted.weekday, "Tuesday")
+        self.assertEqual(date(2026, 8, 11).strftime("%A"), "Tuesday")
         self.assertFalse(converted.is_annualis)
         self.assertFalse(converted.is_leap_day)
 
-    def test_annualis_non_leap(self) -> None:
-        converted = solar.gregorian_to_solar(date(2026, 12, 20))
+    def test_weekday_matches_civil_for_sample_range(self) -> None:
+        start = date(2025, 12, 21)
+        for offset in range(40):
+            gregorian = start + timedelta(days=offset)
+            solar_date = solar.convert_gregorian_to_solar(gregorian)
+            self.assertEqual(solar_date.weekday, gregorian.strftime("%A"), gregorian)
+
+    def test_annualis_is_trece_29(self) -> None:
+        converted = solar.convert_gregorian_to_solar(date(2026, 12, 20))
+        self.assertEqual(converted.month, "Trece")
+        self.assertEqual(converted.day, 29)
         self.assertTrue(converted.is_annualis)
+        self.assertFalse(converted.is_leap_day)
         self.assertEqual(converted.day_of_year, 365)
-        self.assertIsNone(converted.weekday)
-        self.assertEqual(str(converted), "Annualis, 2026")
+        self.assertEqual(converted.weekday, "Sunday")
+        self.assertEqual(
+            str(converted),
+            "Sunday, Trece 29 [Annualis], 2026",
+        )
 
     def test_next_year_starts_on_december_21(self) -> None:
-        converted = solar.gregorian_to_solar(date(2026, 12, 21))
+        converted = solar.convert_gregorian_to_solar(date(2026, 12, 21))
         self.assertEqual(converted.year, 2027)
         self.assertEqual(converted.month, "Primary")
         self.assertEqual(converted.day, 1)
+        self.assertEqual(converted.weekday, "Monday")
 
-    def test_leap_year_2024_capstones(self) -> None:
-        annualis = solar.gregorian_to_solar(date(2024, 12, 19))
-        leap_day = solar.gregorian_to_solar(date(2024, 12, 20))
+    def test_leap_year_trece_29_and_30(self) -> None:
+        annualis = solar.convert_gregorian_to_solar(date(2024, 12, 19))
+        leap_day = solar.convert_gregorian_to_solar(date(2024, 12, 20))
+        self.assertEqual(annualis.month, "Trece")
+        self.assertEqual(annualis.day, 29)
         self.assertTrue(annualis.is_annualis)
         self.assertEqual(annualis.day_of_year, 365)
+        self.assertEqual(leap_day.month, "Trece")
+        self.assertEqual(leap_day.day, 30)
         self.assertTrue(leap_day.is_leap_day)
         self.assertEqual(leap_day.day_of_year, 366)
-        self.assertEqual(str(leap_day), "Leap Day, 2024")
+        self.assertIn("[Leap Day]", str(leap_day))
+        # Week continues through Annualis into Leap Day.
+        self.assertEqual(
+            (date(2024, 12, 20) - date(2024, 12, 19)).days,
+            1,
+        )
+        expected_next = solar.WEEKDAYS[
+            (solar.WEEKDAYS.index(annualis.weekday) + 1) % 7
+        ]
+        self.assertEqual(leap_day.weekday, expected_next)
 
-    def test_february_29_falls_inside_the_grid(self) -> None:
-        converted = solar.gregorian_to_solar(date(2024, 2, 29))
+    def test_february_29_falls_inside_a_regular_month(self) -> None:
+        converted = solar.convert_gregorian_to_solar(date(2024, 2, 29))
         self.assertEqual(converted.year, 2024)
-        self.assertIsNotNone(converted.month)
+        self.assertNotEqual(converted.month, "Trece")
         self.assertFalse(converted.is_annualis)
         self.assertFalse(converted.is_leap_day)
         self.assertEqual(converted.day_of_year, 71)
         self.assertEqual(converted.month, "Tertiary")
         self.assertEqual(converted.day, 15)
+        self.assertEqual(converted.weekday, "Thursday")
 
     def test_month_boundaries(self) -> None:
-        start = date(2025, 12, 21)
-        primary_28 = solar.gregorian_to_solar(start)
-        self.assertEqual(primary_28.month, "Primary")
-        self.assertEqual(primary_28.day, 1)
+        primary_1 = solar.convert_gregorian_to_solar(date(2025, 12, 21))
+        self.assertEqual(primary_1.month, "Primary")
+        self.assertEqual(primary_1.day, 1)
 
         day_28 = solar.solar_date_from_parts(2026, 28)
         self.assertEqual(day_28.month, "Primary")
         self.assertEqual(day_28.day, 28)
-        self.assertEqual(day_28.weekday, "Sunday")
 
         day_29 = solar.solar_date_from_parts(2026, 29)
         self.assertEqual(day_29.month, "Secondary")
         self.assertEqual(day_29.day, 1)
-        self.assertEqual(day_29.weekday, "Monday")
+
+        trece_1 = solar.solar_date_from_parts(2026, solar.TRECE_START_DOY)
+        self.assertEqual(trece_1.month, "Trece")
+        self.assertEqual(trece_1.day, 1)
 
         trece_28 = solar.solar_date_from_parts(2026, 364)
         self.assertEqual(trece_28.month, "Trece")
         self.assertEqual(trece_28.day, 28)
-        self.assertEqual(trece_28.weekday, "Sunday")
 
-    def test_all_thirteen_months_cover_364_days(self) -> None:
+    def test_year_covers_all_months_including_trece_remainder(self) -> None:
         seen = []
-        for doy in range(1, 365):
+        for doy in range(1, 366):
             converted = solar.solar_date_from_parts(2026, doy)
-            self.assertIsNotNone(converted.month)
-            self.assertIsNotNone(converted.day)
             seen.append(converted.month)
         self.assertEqual(seen[0], "Primary")
         self.assertEqual(seen[-1], "Trece")
         self.assertEqual(len(set(seen)), 13)
+        self.assertEqual(seen.count("Trece"), 29)
 
 
 class MonthResolutionTests(unittest.TestCase):
@@ -159,8 +193,9 @@ class ParseAndDisplayTests(unittest.TestCase):
     def test_render_today_includes_cycle_and_progress(self) -> None:
         text = solar.render_today(date(2026, 8, 11))
         self.assertIn("Nonary 10, 2026", text)
+        self.assertIn("Tuesday, Nonary 10, 2026", text)
         self.assertIn("Day 234 / 365", text)
-        self.assertIn("Toward Annualis:", text)
+        self.assertIn("Year Progress:", text)
         self.assertIn("August 11, 2026", text)
         self.assertNotIn("Clock:", text)
 
@@ -198,21 +233,27 @@ class ParseAndDisplayTests(unittest.TestCase):
 
     def test_render_conversion_annualis(self) -> None:
         text = solar.render_conversion(date(2026, 12, 20))
-        self.assertIn("Annualis, 2026", text)
-        self.assertIn("Capstone", text)
+        self.assertIn("Trece 29 [Annualis]", text)
+        self.assertIn("Annualis", text)
 
-    def test_render_grid_nonary(self) -> None:
+    def test_render_grid_nonary_sunday_start_header(self) -> None:
         text = solar.render_grid("Nonary", 2026, today=date(2026, 8, 11))
         self.assertIn("Nonary 2026", text)
-        self.assertIn("Mo", text)
+        self.assertIn("Su", text)
         self.assertIn("[10]", text)
         self.assertIn("Today:", text)
+        self.assertIn("Tuesday, Nonary 10, 2026", text)
 
-    def test_render_grid_trece_footer(self) -> None:
+    def test_render_grid_trece_labels(self) -> None:
         text = solar.render_grid("Trece", 2026)
-        self.assertIn("After Trece 28: Annualis.", text)
+        self.assertIn("A29", text)
+        self.assertNotIn("L30", text)
+        self.assertIn("Trece 29 = Annualis (A29).", text)
+
         leap_text = solar.render_grid("Trece", 2024)
-        self.assertIn("Annualis and Leap Day", leap_text)
+        self.assertIn("A29", leap_text)
+        self.assertIn("L30", leap_text)
+        self.assertIn("Leap Day", leap_text)
 
 
 class CliTests(unittest.TestCase):
@@ -222,7 +263,7 @@ class CliTests(unittest.TestCase):
             code = solar.main(["--convert", "2026-08-11"])
         self.assertEqual(code, 0)
         output = buffer.getvalue()
-        self.assertIn("Nonary 10, 2026", output)
+        self.assertIn("Tuesday, Nonary 10, 2026", output)
         self.assertIn("Day 234 / 365", output)
 
     def test_grid_flag(self) -> None:
@@ -232,7 +273,8 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         output = buffer.getvalue()
         self.assertIn("Primary", output)
-        self.assertIn(" 28 ", output)
+        self.assertIn("Su", output)
+        self.assertRegex(output, r"\b28\b")
 
     def test_convert_invalid_date(self) -> None:
         stdout = io.StringIO()
@@ -258,7 +300,7 @@ class CliTests(unittest.TestCase):
         output = buffer.getvalue()
         self.assertIn("Clock:", output)
         self.assertIn("Toward Midnight:", output)
-        self.assertIn("Toward Annualis:", output)
+        self.assertIn("Year Progress:", output)
 
     def test_default_view_includes_clock_when_captured(self) -> None:
         buffer = io.StringIO()

@@ -2,9 +2,9 @@
 """The Solar Ordinal Calendar -- command-line interface.
 
 A 13-month civil calendar anchored to local midnight on December 21
-(the calendar day of the Southern Solstice). Each month is exactly 28
-days (Monday-Sunday). Day 365 is Annualis; day 366 is Leap Day under
-the 128-year leap rule.
+(the calendar day of the Southern Solstice). Months 1-12 are 28 days;
+Trece absorbs the remainder (29 days, or 30 in a leap year). The 7-day
+week runs Sunday-Saturday without pause and matches civil weekdays.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time as dt_time, timedelta
 from typing import Optional, Sequence
 
-__version__ = "1.1.2"
+__version__ = "2.0.0"
 
 MONTHS: tuple[str, ...] = (
     "Primary",
@@ -34,21 +34,22 @@ MONTHS: tuple[str, ...] = (
     "Trece",
 )
 
+# Sunday-first civil week (matches real-world weekday sequence).
 WEEKDAYS: tuple[str, ...] = (
+    "Sunday",
     "Monday",
     "Tuesday",
     "Wednesday",
     "Thursday",
     "Friday",
     "Saturday",
-    "Sunday",
 )
 
-DAYS_PER_MONTH = 28
-MONTHS_IN_YEAR = 13
-GRID_DAYS = DAYS_PER_MONTH * MONTHS_IN_YEAR  # 364
-ANNUALIS_DOY = 365
-LEAP_DAY_DOY = 366
+DAYS_PER_REGULAR_MONTH = 28
+REGULAR_MONTHS = 12
+TRECE_START_DOY = REGULAR_MONTHS * DAYS_PER_REGULAR_MONTH + 1  # 337
+ANNUALIS_DAY = 29
+LEAP_DAY = 30
 
 _MONTH_LOOKUP = {name.lower(): name for name in MONTHS}
 
@@ -59,7 +60,7 @@ _MONTH_LOOKUP = {name.lower(): name for name in MONTHS}
 
 
 def is_leap_year(solar_year: int) -> bool:
-    """Return True if *solar_year* has a Leap Day.
+    """Return True if *solar_year* has Trece 30 (Leap Day).
 
     128-year rule: leap every 4 years, except every 128th year.
     """
@@ -68,7 +69,20 @@ def is_leap_year(solar_year: int) -> bool:
 
 def year_length(solar_year: int) -> int:
     """Number of days in Solar year *solar_year* (365 or 366)."""
-    return LEAP_DAY_DOY if is_leap_year(solar_year) else ANNUALIS_DOY
+    return 366 if is_leap_year(solar_year) else 365
+
+
+def trece_length(solar_year: int) -> int:
+    """Days in Trece for *solar_year* (29, or 30 in a leap year)."""
+    return LEAP_DAY if is_leap_year(solar_year) else ANNUALIS_DAY
+
+
+def month_length(solar_year: int, month_name: str) -> int:
+    """Days in *month_name* for Solar year *solar_year*."""
+    canonical = resolve_month(month_name) if month_name not in MONTHS else month_name
+    if canonical == "Trece":
+        return trece_length(solar_year)
+    return DAYS_PER_REGULAR_MONTH
 
 
 def solar_year_start(solar_year: int) -> date:
@@ -94,9 +108,7 @@ def solar_year_start(solar_year: int) -> date:
 def solar_year_of(gregorian: date) -> int:
     """Solar year containing *gregorian*.
 
-    December 21-31 belong to the *next* Solar year, so Solar year Y
-    covers Dec 21 (Y-1) through Dec 20 (Y) (or Dec 21 (Y) on Leap Day
-    years that also contain February 29).
+    December 21-31 belong to the *next* Solar year.
     """
     if gregorian >= date(gregorian.year, 12, 21):
         return gregorian.year + 1
@@ -110,81 +122,105 @@ def day_of_year(gregorian: date, solar_year: Optional[int] = None) -> int:
     return (gregorian - start).days + 1
 
 
+def civil_weekday_name(gregorian: date) -> str:
+    """Civil weekday name (Sunday-Saturday) for *gregorian*."""
+    return WEEKDAYS[(gregorian.weekday() + 1) % 7]
+
+
+def civil_weekday_index(gregorian: date) -> int:
+    """0=Sunday .. 6=Saturday for *gregorian*."""
+    return (gregorian.weekday() + 1) % 7
+
+
+def month_start_doy(month_name: str) -> int:
+    """1-based day-of-year for day 1 of *month_name*."""
+    canonical = resolve_month(month_name) if month_name not in MONTHS else month_name
+    if canonical == "Trece":
+        return TRECE_START_DOY
+    return MONTHS.index(canonical) * DAYS_PER_REGULAR_MONTH + 1
+
+
 @dataclass(frozen=True)
 class SolarDate:
     """A date in the Solar Ordinal Calendar."""
 
     year: int
     day_of_year: int
-    month: Optional[str]
-    day: Optional[int]
+    month: str
+    day: int
+    weekday: str
     is_annualis: bool
     is_leap_day: bool
 
-    @property
-    def weekday(self) -> Optional[str]:
-        """Solar weekday (Monday-Sunday), or None for capstone days."""
-        if self.day is None:
-            return None
-        return WEEKDAYS[(self.day - 1) % 7]
-
     def formatted(self, *, weekday: bool = True) -> str:
+        label = f"{self.month} {self.day}"
         if self.is_annualis:
-            return f"Annualis, {self.year}"
-        if self.is_leap_day:
-            return f"Leap Day, {self.year}"
-        label = f"{self.month} {self.day}, {self.year}"
-        if weekday and self.weekday:
-            return f"{self.weekday}, {label}"
-        return label
+            label = f"{label} [Annualis]"
+        elif self.is_leap_day:
+            label = f"{label} [Leap Day]"
+        stamp = f"{label}, {self.year}"
+        if weekday:
+            return f"{self.weekday}, {stamp}"
+        return stamp
 
     def __str__(self) -> str:
         return self.formatted()
 
 
-def solar_date_from_parts(year: int, doy: int) -> SolarDate:
+def solar_date_from_parts(
+    year: int,
+    doy: int,
+    *,
+    weekday: Optional[str] = None,
+) -> SolarDate:
     """Build a SolarDate from a Solar year and 1-based day-of-year."""
-    if doy < 1:
-        raise ValueError(f"Day of year must be >= 1, got {doy}.")
-
-    if doy == ANNUALIS_DOY:
-        return SolarDate(
-            year=year,
-            day_of_year=doy,
-            month=None,
-            day=None,
-            is_annualis=True,
-            is_leap_day=False,
-        )
-    if doy >= LEAP_DAY_DOY:
-        return SolarDate(
-            year=year,
-            day_of_year=doy,
-            month=None,
-            day=None,
-            is_annualis=False,
-            is_leap_day=True,
+    length = year_length(year)
+    if doy < 1 or doy > length:
+        raise ValueError(
+            f"Day of year {doy} is outside Solar {year} (1-{length})."
         )
 
-    index = (doy - 1) // DAYS_PER_MONTH
-    if index >= MONTHS_IN_YEAR:
-        raise ValueError(f"Day of year {doy} is outside the Solar grid.")
-    day = (doy - 1) % DAYS_PER_MONTH + 1
+    if doy < TRECE_START_DOY:
+        index = (doy - 1) // DAYS_PER_REGULAR_MONTH
+        day = (doy - 1) % DAYS_PER_REGULAR_MONTH + 1
+        month = MONTHS[index]
+        is_annualis = False
+        is_leap_day = False
+    else:
+        month = "Trece"
+        day = doy - TRECE_START_DOY + 1
+        is_annualis = day == ANNUALIS_DAY
+        is_leap_day = day == LEAP_DAY
+
+    if weekday is None:
+        gregorian = solar_year_start(year) + timedelta(days=doy - 1)
+        weekday = civil_weekday_name(gregorian)
+
     return SolarDate(
         year=year,
         day_of_year=doy,
-        month=MONTHS[index],
+        month=month,
         day=day,
-        is_annualis=False,
-        is_leap_day=False,
+        weekday=weekday,
+        is_annualis=is_annualis,
+        is_leap_day=is_leap_day,
+    )
+
+
+def convert_gregorian_to_solar(target_date: date) -> SolarDate:
+    """Map a Gregorian date to Solar Ordinal without breaking civil weekdays."""
+    year = solar_year_of(target_date)
+    doy = day_of_year(target_date, year)
+    return solar_date_from_parts(
+        year,
+        doy,
+        weekday=civil_weekday_name(target_date),
     )
 
 
 def gregorian_to_solar(gregorian: date) -> SolarDate:
-    """Convert a Gregorian date to its Solar Ordinal equivalent."""
-    year = solar_year_of(gregorian)
-    doy = day_of_year(gregorian, year)
-    return solar_date_from_parts(year, doy)
+    """Alias for :func:`convert_gregorian_to_solar`."""
+    return convert_gregorian_to_solar(gregorian)
 
 
 def resolve_month(name: str) -> str:
@@ -286,10 +322,7 @@ def format_local_time(moment: datetime, *, seconds: bool = True) -> str:
 
 
 def midnight_progress(moment: datetime) -> tuple[float, float]:
-    """Elapsed and total seconds from local midnight to the next midnight.
-
-    Uses the actual next civil midnight so DST 23/25-hour days stay accurate.
-    """
+    """Elapsed and total seconds from local midnight to the next midnight."""
     tz = moment.tzinfo
     start = datetime.combine(moment.date(), dt_time.min, tzinfo=tz)
     end = datetime.combine(moment.date() + timedelta(days=1), dt_time.min, tzinfo=tz)
@@ -302,9 +335,8 @@ def midnight_progress(moment: datetime) -> tuple[float, float]:
 
 
 def render_today(gregorian: date, *, now: Optional[datetime] = None) -> str:
-    solar = gregorian_to_solar(gregorian)
-    length = max(year_length(solar.year), solar.day_of_year)
-    toward = min(solar.day_of_year, ANNUALIS_DOY)
+    solar = convert_gregorian_to_solar(gregorian)
+    length = year_length(solar.year)
     lines = [
         "The Solar Ordinal Calendar",
         "=" * 40,
@@ -313,12 +345,12 @@ def render_today(gregorian: date, *, now: Optional[datetime] = None) -> str:
         lines.append(f"Clock:      {format_local_time(now)}")
     lines.extend(
         [
-            f"Solar:      {solar.formatted()}",
             f"Gregorian:  {format_gregorian(gregorian)}",
+            f"Solar:      {solar.formatted()}",
             f"Cycle:      Day {solar.day_of_year} / {length}",
             "",
-            "Toward Annualis:",
-            progress_bar(toward, ANNUALIS_DOY),
+            "Year Progress:",
+            progress_bar(solar.day_of_year, length),
         ]
     )
     if now is not None:
@@ -332,10 +364,10 @@ def render_today(gregorian: date, *, now: Optional[datetime] = None) -> str:
         )
     if solar.is_annualis:
         lines.append("")
-        lines.append("Today is Annualis - the Year-End Solstice Holiday.")
+        lines.append("Today is Annualis (Trece 29) - Year-End Solstice Holiday.")
     elif solar.is_leap_day:
         lines.append("")
-        lines.append("Today is Leap Day - the intercalary day outside the grid.")
+        lines.append("Today is Leap Day (Trece 30) - intercalary day.")
     elif is_leap_year(solar.year):
         lines.append("")
         lines.append(f"Solar {solar.year} is a leap year (128-year rule).")
@@ -343,22 +375,33 @@ def render_today(gregorian: date, *, now: Optional[datetime] = None) -> str:
 
 
 def render_conversion(gregorian: date) -> str:
-    solar = gregorian_to_solar(gregorian)
-    length = max(year_length(solar.year), solar.day_of_year)
+    solar = convert_gregorian_to_solar(gregorian)
+    length = year_length(solar.year)
     lines = [
         "Gregorian -> Solar Ordinal",
         "=" * 40,
         f"Gregorian:  {format_gregorian(gregorian)}  ({gregorian.isoformat()})",
         f"Solar:      {solar.formatted()}",
         f"Cycle:      Day {solar.day_of_year} / {length}",
+        f"Weekday:    {solar.weekday} (continuous civil week, Sunday-Saturday)",
     ]
-    if solar.month and solar.day is not None:
-        lines.append(f"Grid:       {solar.month} {solar.day} (week starts Monday)")
-    elif solar.is_annualis:
-        lines.append("Capstone:   Annualis (Year-End Solstice Holiday)")
+    if solar.is_annualis:
+        lines.append("Note:       Trece 29 is Annualis (Year-End Solstice Holiday)")
     elif solar.is_leap_day:
-        lines.append("Capstone:   Leap Day (intercalary, outside the weekly grid)")
+        lines.append("Note:       Trece 30 is Leap Day (intercalary)")
     return "\n".join(lines)
+
+
+def _grid_day_label(day: int, *, highlight: bool) -> str:
+    if day == ANNUALIS_DAY:
+        text = "A29"
+    elif day == LEAP_DAY:
+        text = "L30"
+    else:
+        text = f"{day:2d}"
+    if highlight:
+        return f"[{text}]"
+    return f" {text} "
 
 
 def render_grid(
@@ -367,53 +410,61 @@ def render_grid(
     *,
     today: Optional[date] = None,
 ) -> str:
-    """Return an ASCII 28-day Monday-Sunday grid for *month_name*."""
+    """ASCII Sunday-Saturday grid for *month_name* in *solar_year*."""
     canonical = resolve_month(month_name)
+    days = month_length(solar_year, canonical)
+    start_doy = month_start_doy(canonical)
+    start_greg = solar_year_start(solar_year) + timedelta(days=start_doy - 1)
+    start_col = civil_weekday_index(start_greg)
 
     today_solar: Optional[SolarDate] = None
     highlight_day: Optional[int] = None
     if today is not None:
-        today_solar = gregorian_to_solar(today)
+        today_solar = convert_gregorian_to_solar(today)
         if (
             today_solar.year == solar_year
             and today_solar.month == canonical
-            and today_solar.day is not None
         ):
             highlight_day = today_solar.day
 
-    weekday_labels = ("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
-    header = "".join(f"{label:>4}" for label in weekday_labels)
+    weekday_labels = ("Su", "Mo", "Tu", "We", "Th", "Fr", "Sa")
+    # Wider cells so [A29] fits.
+    cell_width = 5
+    header = "".join(f"{label:^{cell_width}}" for label in weekday_labels)
     title = f"{canonical} {solar_year}"
     lines = [
         title.center(len(header)),
         header,
     ]
 
-    for week in range(4):
-        cells = []
-        for offset in range(7):
-            day = week * 7 + offset + 1
-            if highlight_day == day:
-                cells.append(f"[{day:2d}]")
+    total_slots = start_col + days
+    rows = (total_slots + 6) // 7
+    day_num = 1
+    for row in range(rows):
+        cells: list[str] = []
+        for col in range(7):
+            slot = row * 7 + col
+            if slot < start_col or day_num > days:
+                cells.append(" " * cell_width)
             else:
-                cells.append(f" {day:2d} ")
-        lines.append("".join(cells))
+                label = _grid_day_label(
+                    day_num,
+                    highlight=(highlight_day == day_num),
+                )
+                cells.append(f"{label:^{cell_width}}")
+                day_num += 1
+        lines.append("".join(cells).rstrip())
 
     if highlight_day is not None and today_solar is not None:
         lines.append("")
         lines.append(f"Today: {today_solar.formatted(weekday=True)}")
-    elif today_solar is not None and today_solar.year == solar_year:
-        if today_solar.is_annualis or today_solar.is_leap_day:
-            lines.append("")
-            lines.append(
-                f"Today is {today_solar.formatted(weekday=False)} "
-                "(outside the weekly grid)."
-            )
 
     if canonical == "Trece":
-        leap = " and Leap Day" if is_leap_year(solar_year) else ""
         lines.append("")
-        lines.append(f"After Trece 28: Annualis{leap}.")
+        if is_leap_year(solar_year):
+            lines.append("Trece 29 = Annualis (A29); Trece 30 = Leap Day (L30).")
+        else:
+            lines.append("Trece 29 = Annualis (A29).")
 
     return "\n".join(lines)
 
@@ -442,13 +493,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="solar.py",
         description=(
-            "The Solar Ordinal Calendar: a 13x28 civil calendar anchored to "
-            "December 21 (Southern Solstice day) at local midnight."
+            "The Solar Ordinal Calendar: 12x28 months plus Trece (29/30), "
+            "anchored to December 21 at local midnight. Weeks run Sunday-"
+            "Saturday without pause and match civil weekdays."
         ),
         epilog=(
             "Months: Primary, Secondary, Tertiary, Quaternary, Quinary, "
             "Senary, Septenary, Octonary, Nonary, Denary, Once, Doce, Trece. "
-            "Capstones: Annualis (day 365), Leap Day (day 366)."
+            "Trece 29 = Annualis; Trece 30 = Leap Day (leap years)."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -465,8 +517,9 @@ def build_parser() -> argparse.ArgumentParser:
         const="__CURRENT__",
         metavar="MONTH",
         help=(
-            "Print the 28-day Monday-Sunday grid for MONTH (e.g. Nonary). "
-            "Omit MONTH to show the current Solar month."
+            "Print the Sunday-Saturday grid for MONTH (28 days for Primary-"
+            "Doce; 29/30 for Trece with A29/L30). Omit MONTH for the current "
+            "Solar month."
         ),
     )
     exclusive.add_argument(
@@ -478,8 +531,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--clock",
         action="store_true",
         help=(
-            "Live local clock with Solar date and midnight progress "
-            "(same as the default command). Updates every second; Ctrl+C to exit."
+            "Live local clock with Solar date and year progress "
+            "(same as the default command). Updates in place; Ctrl+C to exit."
         ),
     )
     parser.add_argument(
@@ -491,12 +544,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _should_run_live_clock() -> bool:
-    """Run the ticking clock unless stdout is captured or redirected to a file.
-
-    Cursor/Windows consoles sometimes report isatty() as False even when they
-    are interactive; those still tick. Disk redirects and dummy streams (tests)
-    print a single snapshot.
-    """
+    """Run the ticking clock unless stdout is captured or redirected to a file."""
     stream = sys.stdout
     isatty = getattr(stream, "isatty", None)
     if not callable(isatty):
@@ -556,12 +604,7 @@ def live_clock_lines(now: Optional[datetime] = None) -> list[str]:
 
 
 def _write_live_lines(lines: Sequence[str], *, previous_count: int = 0) -> int:
-    """Print or in-place rewrite *lines*; return the displayed line count.
-
-    On later ticks the cursor moves up to the first line of the previous frame
-    and each line is overwritten with clear-to-end, so only changed cells
-    visibly update instead of clearing the whole screen.
-    """
+    """Print or in-place rewrite *lines*; return the displayed line count."""
     out = sys.stdout
     if previous_count > 0:
         out.write(f"\033[{previous_count}A")
@@ -598,7 +641,7 @@ def run_live_clock(*, once: bool = False) -> int:
     previous_count = 0
     cursor_hidden = False
     try:
-        sys.stdout.write("\033[?25l")  # hide cursor while ticking
+        sys.stdout.write("\033[?25l")
         sys.stdout.flush()
         cursor_hidden = True
         while True:
@@ -632,21 +675,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 0
 
         if args.grid is not None:
-            today_solar = gregorian_to_solar(today)
+            today_solar = convert_gregorian_to_solar(today)
             if args.grid == "__CURRENT__":
-                if today_solar.month is None:
-                    print(
-                        f"Today is {today_solar.formatted(weekday=False)} "
-                        "(outside the weekly grid).",
-                        file=sys.stderr,
-                    )
-                    month = "Trece"
-                    print(
-                        "Showing Trece, the last month of the Solar year.\n",
-                        file=sys.stderr,
-                    )
-                else:
-                    month = today_solar.month
+                month = today_solar.month
             else:
                 month = args.grid
             print(render_grid(month, today_solar.year, today=today))

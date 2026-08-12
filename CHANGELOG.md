@@ -5,6 +5,17 @@ All notable changes to The Solar Ordinal Calendar CLI are documented in this fil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-08-12
+
+### Changed
+
+- **Breaking:** Week runs Sunday–Saturday and always matches the civil weekday (no intrinsic Mon–Sun reset)
+- **Breaking:** Annualis and Leap Day are absorbed into Trece (Trece 29 / Trece 30) instead of sitting outside the monthly grid
+- Months 1–12 remain 28 days; Trece is 29 days (common) or 30 days (leap)
+- `--grid` uses a Sunday–Saturday layout; Trece labels day 29 as `A29` and day 30 as `L30`
+- Default display shows Gregorian first, Solar Ordinal (e.g. `Tuesday, Trece 29 [Annualis]`), cycle day, and year progress
+- Added public `convert_gregorian_to_solar()` API
+
 ## [1.1.2] - 2026-08-11
 
 ### Changed
