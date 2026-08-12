@@ -11,12 +11,16 @@ python solar.py
 ```
 The Solar Ordinal Calendar
 ========================================
+Clock:      11:07:42 PM EDT
 Solar:      Wednesday, Nonary 10, 2026
 Gregorian:  Tuesday, August 11, 2026
 Cycle:      Day 234 / 365
 
 Toward Annualis:
 [██████████████████░░░░░░░░░░]  64.1%
+
+Toward Midnight:
+[##########################--]  96.4%
 ```
 
 ## How the calendar works
@@ -77,7 +81,8 @@ Because Primary 1 is fixed to December 21 every year, February 29 — when it ex
 ## Usage
 
 ```text
-python solar.py                 Today's Solar date, Gregorian date, cycle day, Annualis progress
+python solar.py                 Today's Solar date, local clock, cycle day, Annualis + midnight progress
+python solar.py --clock         Live updating clock (Ctrl+C to exit)
 python solar.py --grid Nonary   28-day ASCII grid for that month (current Solar year)
 python solar.py --grid          Grid for the current Solar month
 python solar.py --convert 2024-12-20

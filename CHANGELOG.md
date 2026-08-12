@@ -5,6 +5,14 @@ All notable changes to The Solar Ordinal Calendar CLI are documented in this fil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-08-11
+
+### Added
+
+- Local clock on the default today view (12-hour time and timezone when available)
+- Midnight progress bar toward the next civil midnight (the Solar date flip)
+- `--clock` live updating display in a terminal; prints once when piped
+
 ## [1.0.0] - 2026-08-11
 
 ### Added

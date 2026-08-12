@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, time as dt_time, timedelta
 from typing import Optional, Sequence
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 MONTHS: tuple[str, ...] = (
     "Primary",
@@ -248,20 +249,87 @@ def format_gregorian(gregorian: date) -> str:
     return f"{weekday}, {month} {gregorian.day}, {gregorian.year}"
 
 
-def render_today(gregorian: date) -> str:
+def local_now() -> datetime:
+    """Timezone-aware current local time."""
+    return datetime.now().astimezone()
+
+
+def _tz_label(moment: datetime) -> str:
+    """Short timezone label: EDT-style abbreviation, else UTC offset."""
+    name = moment.tzname()
+    if name and len(name) <= 5 and " " not in name:
+        return name
+    offset = moment.utcoffset()
+    if offset is None:
+        return name or ""
+    total_minutes = int(offset.total_seconds() // 60)
+    sign = "+" if total_minutes >= 0 else "-"
+    total_minutes = abs(total_minutes)
+    hours, minutes = divmod(total_minutes, 60)
+    if minutes:
+        return f"UTC{sign}{hours}:{minutes:02d}"
+    return f"UTC{sign}{hours}"
+
+
+def format_local_time(moment: datetime, *, seconds: bool = True) -> str:
+    """Platform-safe 12-hour local time, optionally with timezone name."""
+    hour = moment.hour % 12 or 12
+    ampm = "AM" if moment.hour < 12 else "PM"
+    if seconds:
+        stamp = f"{hour}:{moment.minute:02d}:{moment.second:02d} {ampm}"
+    else:
+        stamp = f"{hour}:{moment.minute:02d} {ampm}"
+    label = _tz_label(moment)
+    if label:
+        return f"{stamp} {label}"
+    return stamp
+
+
+def midnight_progress(moment: datetime) -> tuple[float, float]:
+    """Elapsed and total seconds from local midnight to the next midnight.
+
+    Uses the actual next civil midnight so DST 23/25-hour days stay accurate.
+    """
+    tz = moment.tzinfo
+    start = datetime.combine(moment.date(), dt_time.min, tzinfo=tz)
+    end = datetime.combine(moment.date() + timedelta(days=1), dt_time.min, tzinfo=tz)
+    total = (end - start).total_seconds()
+    elapsed = (moment - start).total_seconds()
+    if total <= 0:
+        return 0.0, 1.0
+    elapsed = max(0.0, min(elapsed, total))
+    return elapsed, total
+
+
+def render_today(gregorian: date, *, now: Optional[datetime] = None) -> str:
     solar = gregorian_to_solar(gregorian)
     length = max(year_length(solar.year), solar.day_of_year)
     toward = min(solar.day_of_year, ANNUALIS_DOY)
     lines = [
         "The Solar Ordinal Calendar",
         "=" * 40,
-        f"Solar:      {solar.formatted()}",
-        f"Gregorian:  {format_gregorian(gregorian)}",
-        f"Cycle:      Day {solar.day_of_year} / {length}",
-        "",
-        "Toward Annualis:",
-        progress_bar(toward, ANNUALIS_DOY),
     ]
+    if now is not None:
+        lines.append(f"Clock:      {format_local_time(now)}")
+    lines.extend(
+        [
+            f"Solar:      {solar.formatted()}",
+            f"Gregorian:  {format_gregorian(gregorian)}",
+            f"Cycle:      Day {solar.day_of_year} / {length}",
+            "",
+            "Toward Annualis:",
+            progress_bar(toward, ANNUALIS_DOY),
+        ]
+    )
+    if now is not None:
+        elapsed, total = midnight_progress(now)
+        lines.extend(
+            [
+                "",
+                "Toward Midnight:",
+                progress_bar(int(elapsed), int(total) if total else 1),
+            ]
+        )
     if solar.is_annualis:
         lines.append("")
         lines.append("Today is Annualis - the Year-End Solstice Holiday.")
@@ -406,13 +474,66 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="YYYY-MM-DD",
         help="Convert a Gregorian date to its Solar Ordinal equivalent.",
     )
+    exclusive.add_argument(
+        "--clock",
+        action="store_true",
+        help=(
+            "Live local clock with Solar date and midnight progress. "
+            "Updates every second in a terminal; prints once if piped."
+        ),
+    )
     return parser
+
+
+def _stdout_is_tty() -> bool:
+    isatty = getattr(sys.stdout, "isatty", None)
+    return bool(isatty and isatty())
+
+
+def _enable_windows_ansi() -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetStdHandle(-11)
+        mode = ctypes.c_uint()
+        if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            kernel32.SetConsoleMode(handle, mode.value | 0x0004)
+    except (AttributeError, OSError, ValueError):
+        return
+
+
+def render_clock_frame(now: Optional[datetime] = None) -> str:
+    moment = now if now is not None else local_now()
+    return render_today(moment.date(), now=moment)
+
+
+def run_live_clock() -> int:
+    if not _stdout_is_tty():
+        print(render_clock_frame())
+        return 0
+
+    _enable_windows_ansi()
+    try:
+        while True:
+            sys.stdout.write("\033[2J\033[H")
+            print(render_clock_frame())
+            print()
+            print("Live clock. Ctrl+C to exit.")
+            sys.stdout.flush()
+            time.sleep(1)
+    except KeyboardInterrupt:
+        print()
+        return 0
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    today = date.today()
+    now = local_now()
+    today = now.date()
 
     try:
         if args.convert:
@@ -441,7 +562,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(render_grid(month, today_solar.year, today=today))
             return 0
 
-        print(render_today(today))
+        if args.clock:
+            return run_live_clock()
+
+        print(render_today(today, now=now))
         return 0
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)

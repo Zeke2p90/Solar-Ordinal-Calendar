@@ -6,7 +6,7 @@ from __future__ import annotations
 import io
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 import solar
 
@@ -161,6 +161,39 @@ class ParseAndDisplayTests(unittest.TestCase):
         self.assertIn("Day 234 / 365", text)
         self.assertIn("Toward Annualis:", text)
         self.assertIn("August 11, 2026", text)
+        self.assertNotIn("Clock:", text)
+
+    def test_format_local_time(self) -> None:
+        midnight = datetime(2026, 8, 11, 0, 5, 7)
+        noon = datetime(2026, 8, 11, 12, 0, 0)
+        evening = datetime(2026, 8, 11, 15, 30, 45)
+        self.assertEqual(solar.format_local_time(midnight), "12:05:07 AM")
+        self.assertEqual(solar.format_local_time(noon, seconds=False), "12:00 PM")
+        self.assertEqual(solar.format_local_time(evening), "3:30:45 PM")
+
+        edt = timezone(timedelta(hours=-4), name="EDT")
+        verbose = timezone(timedelta(hours=-4), name="Eastern Daylight Time")
+        self.assertEqual(
+            solar.format_local_time(datetime(2026, 8, 11, 15, 30, 45, tzinfo=edt)),
+            "3:30:45 PM EDT",
+        )
+        self.assertEqual(
+            solar.format_local_time(datetime(2026, 8, 11, 15, 30, 45, tzinfo=verbose)),
+            "3:30:45 PM UTC-4",
+        )
+
+    def test_midnight_progress_midday(self) -> None:
+        noon = datetime(2026, 8, 11, 12, 0, 0)
+        elapsed, total = solar.midnight_progress(noon)
+        self.assertEqual(total, 24 * 3600)
+        self.assertEqual(elapsed, 12 * 3600)
+
+    def test_render_today_with_clock(self) -> None:
+        now = datetime(2026, 8, 11, 15, 30, 45)
+        text = solar.render_today(now.date(), now=now)
+        self.assertIn("Clock:      3:30:45 PM", text)
+        self.assertIn("Toward Midnight:", text)
+        self.assertIn("Nonary 10, 2026", text)
 
     def test_render_conversion_annualis(self) -> None:
         text = solar.render_conversion(date(2026, 12, 20))
@@ -215,6 +248,25 @@ class CliTests(unittest.TestCase):
             code = solar.main(["--grid", "Smarch"])
         self.assertEqual(code, 2)
         self.assertIn("Unknown month", stderr.getvalue())
+
+    def test_clock_flag_prints_once_when_not_tty(self) -> None:
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            code = solar.main(["--clock"])
+        self.assertEqual(code, 0)
+        output = buffer.getvalue()
+        self.assertIn("Clock:", output)
+        self.assertIn("Toward Midnight:", output)
+        self.assertIn("Toward Annualis:", output)
+
+    def test_default_view_includes_clock(self) -> None:
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            code = solar.main([])
+        self.assertEqual(code, 0)
+        output = buffer.getvalue()
+        self.assertIn("Clock:", output)
+        self.assertIn("Toward Midnight:", output)
 
 
 if __name__ == "__main__":
