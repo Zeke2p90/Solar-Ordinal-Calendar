@@ -5,6 +5,17 @@ All notable changes to The Solar Ordinal Calendar CLI are documented in this fil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-08-11
+
+### Fixed
+
+- Default `python solar.py` (and `--clock`) keep running and update every second instead of exiting after one snapshot
+- Live mode still works in consoles that report `isatty()` as false (common on Windows/Cursor)
+
+### Added
+
+- `--once` to print the current Solar date and clock once, then exit
+
 ## [1.1.0] - 2026-08-11
 
 ### Added

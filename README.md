@@ -5,7 +5,8 @@ A Python command-line calendar that keeps civil time in step with the Southern S
 Primary 1 always falls on **December 21 at 00:00:00 local time**. The date flips at midnight so the Solar day and the civil day stay aligned — no astronomical ephemeris, no UTC offset math, no mid-day year changes.
 
 ```
-python solar.py
+python solar.py          # live clock; Ctrl+C to exit
+python solar.py --once   # snapshot
 ```
 
 ```
@@ -81,8 +82,9 @@ Because Primary 1 is fixed to December 21 every year, February 29 — when it ex
 ## Usage
 
 ```text
-python solar.py                 Today's Solar date, local clock, cycle day, Annualis + midnight progress
-python solar.py --clock         Live updating clock (Ctrl+C to exit)
+python solar.py                 Live clock + Solar date (Ctrl+C to exit)
+python solar.py --once          Print current date and time once, then exit
+python solar.py --clock         Same live clock as the default command
 python solar.py --grid Nonary   28-day ASCII grid for that month (current Solar year)
 python solar.py --grid          Grid for the current Solar month
 python solar.py --convert 2024-12-20

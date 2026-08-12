@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time as dt_time, timedelta
 from typing import Optional, Sequence
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 
 MONTHS: tuple[str, ...] = (
     "Primary",
@@ -478,16 +478,53 @@ def build_parser() -> argparse.ArgumentParser:
         "--clock",
         action="store_true",
         help=(
-            "Live local clock with Solar date and midnight progress. "
-            "Updates every second in a terminal; prints once if piped."
+            "Live local clock with Solar date and midnight progress "
+            "(same as the default command). Updates every second; Ctrl+C to exit."
         ),
+    )
+    parser.add_argument(
+        "--once",
+        action="store_true",
+        help="Print the current Solar date and clock once, then exit.",
     )
     return parser
 
 
-def _stdout_is_tty() -> bool:
-    isatty = getattr(sys.stdout, "isatty", None)
-    return bool(isatty and isatty())
+def _should_run_live_clock() -> bool:
+    """Run the ticking clock unless stdout is captured or redirected to a file.
+
+    Cursor/Windows consoles sometimes report isatty() as False even when they
+    are interactive; those still tick. Disk redirects and dummy streams (tests)
+    print a single snapshot.
+    """
+    stream = sys.stdout
+    isatty = getattr(stream, "isatty", None)
+    if not callable(isatty):
+        return False
+    try:
+        if isatty():
+            return True
+    except Exception:
+        return False
+
+    try:
+        fd = stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        return False
+
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            import msvcrt
+
+            handle = msvcrt.get_osfhandle(fd)
+            file_type = ctypes.windll.kernel32.GetFileType(handle)
+            if file_type == 1:  # FILE_TYPE_DISK
+                return False
+            return True
+        except Exception:
+            return True
+    return True
 
 
 def _enable_windows_ansi() -> None:
@@ -510,8 +547,8 @@ def render_clock_frame(now: Optional[datetime] = None) -> str:
     return render_today(moment.date(), now=moment)
 
 
-def run_live_clock() -> int:
-    if not _stdout_is_tty():
+def run_live_clock(*, once: bool = False) -> int:
+    if once or not _should_run_live_clock():
         print(render_clock_frame())
         return 0
 
@@ -526,6 +563,8 @@ def run_live_clock() -> int:
             time.sleep(1)
     except KeyboardInterrupt:
         print()
+        return 0
+    except BrokenPipeError:
         return 0
 
 
@@ -562,11 +601,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(render_grid(month, today_solar.year, today=today))
             return 0
 
-        if args.clock:
-            return run_live_clock()
-
-        print(render_today(today, now=now))
-        return 0
+        return run_live_clock(once=args.once)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

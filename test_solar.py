@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import io
+import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import date, datetime, timedelta, timezone
@@ -249,7 +250,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("Unknown month", stderr.getvalue())
 
-    def test_clock_flag_prints_once_when_not_tty(self) -> None:
+    def test_clock_flag_prints_once_when_stdout_captured(self) -> None:
         buffer = io.StringIO()
         with redirect_stdout(buffer):
             code = solar.main(["--clock"])
@@ -259,7 +260,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("Toward Midnight:", output)
         self.assertIn("Toward Annualis:", output)
 
-    def test_default_view_includes_clock(self) -> None:
+    def test_default_view_includes_clock_when_captured(self) -> None:
         buffer = io.StringIO()
         with redirect_stdout(buffer):
             code = solar.main([])
@@ -267,6 +268,24 @@ class CliTests(unittest.TestCase):
         output = buffer.getvalue()
         self.assertIn("Clock:", output)
         self.assertIn("Toward Midnight:", output)
+
+    def test_once_flag_prints_snapshot(self) -> None:
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            code = solar.main(["--once"])
+        self.assertEqual(code, 0)
+        output = buffer.getvalue()
+        self.assertIn("Clock:", output)
+        self.assertNotIn("Live clock.", output)
+
+    def test_should_run_live_clock_false_for_stringio(self) -> None:
+        buffer = io.StringIO()
+        original = sys.stdout
+        try:
+            sys.stdout = buffer
+            self.assertFalse(solar._should_run_live_clock())
+        finally:
+            sys.stdout = original
 
 
 if __name__ == "__main__":
